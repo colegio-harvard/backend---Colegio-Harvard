@@ -106,7 +106,10 @@ const reportePuntualidad = async (req, res) => {
 
       const conceptosEvaluados = detalle.length;
       const puntualidad = conceptosEvaluados ? Math.round((pagosATiempo / conceptosEvaluados) * 100) : null;
-      const altoRiesgo = vencidos >= 2 || saldoVencido >= Math.max(Number(alumno.monto_pension || 0), 1);
+      // Solo se considera riesgo alto cuando existe una deuda acumulada relevante:
+      // tres mensualidades vencidas o el equivalente a tres pensiones mensuales.
+      const pensionBase = Math.max(Number(alumno.monto_pension || 0), 1);
+      const altoRiesgo = vencidos >= 3 || saldoVencido >= pensionBase * 3;
       const grupo = altoRiesgo ? 'RIESGO_ALTO'
         : puntualidad === null ? 'SIN_DATOS'
           : puntualidad >= 90 ? 'EXCELENTE'
