@@ -377,9 +377,18 @@ exports.obtenerRecibo = async (req, res) => {
   } catch (error) { console.error(error); res.status(500).json({ error: 'No se pudo consultar el recibo' }); }
 };
 
-exports.listarVentas = async (_req, res) => {
+exports.listarVentas = async (req, res) => {
   try {
-    const data = await prisma.tbl_inventario_ventas.findMany({ include: { alumno: { select: { codigo_alumno: true, nombre_completo: true, dni: true } }, usuario: { select: { nombres: true } }, items: { include: { variante: { include: { producto: true } } } } }, orderBy: { fecha: 'desc' }, take: 500 });
+    const idAlumno = Number(req.query.id_alumno);
+    if (req.query.id_alumno && (!Number.isInteger(idAlumno) || idAlumno <= 0)) {
+      return res.status(400).json({ error: 'Alumno inválido' });
+    }
+    const data = await prisma.tbl_inventario_ventas.findMany({
+      where: idAlumno ? { id_alumno: idAlumno } : undefined,
+      include: { alumno: { select: { codigo_alumno: true, nombre_completo: true, dni: true } }, usuario: { select: { nombres: true } }, items: { include: { variante: { include: { producto: true } } } } },
+      orderBy: { fecha: 'desc' },
+      take: idAlumno ? 1000 : 500,
+    });
     res.json({ data });
   } catch (error) { console.error(error); res.status(500).json({ error: 'No se pudieron cargar las ventas' }); }
 };
