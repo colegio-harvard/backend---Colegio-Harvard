@@ -1027,99 +1027,92 @@ const cuadricula = async (req, res) => {
 };
 
 const exportarReportePagosExcel = async (req, res) => {
-  const { concepto_desde, concepto_hasta } = req.query;
+  const { id_alumno, fecha_desde, fecha_hasta } = req.query;
   try {
+    if (!id_alumno || !Number.isInteger(Number(id_alumno))) {
+      return res.status(400).json({ error: 'Seleccione un alumno para generar su reporte de pagos' });
+    }
+
     const anioActivo = await prisma.tbl_anios_escolares.findFirst({ where: { activo: true } });
     if (!anioActivo) return res.status(400).json({ error: 'No hay ano escolar activo' });
-
     const plantilla = await prisma.tbl_plantilla_pension.findFirst({
       where: { id_anio_escolar: anioActivo.id },
     });
     if (!plantilla) return res.status(404).json({ error: 'No hay plantilla de pension configurada' });
-    let meses = normalizarMesesPlantilla(plantilla.meses_json);
-    if (concepto_desde || concepto_hasta) {
-      if (!concepto_desde || !concepto_hasta) {
-        return res.status(400).json({ error: 'Seleccione el concepto inicial y final' });
-      }
-      const indiceDesde = meses.findIndex(m => m.clave === concepto_desde);
-      const indiceHasta = meses.findIndex(m => m.clave === concepto_hasta);
-      if (indiceDesde < 0 || indiceHasta < 0) {
-        return res.status(400).json({ error: 'El rango contiene un concepto no valido' });
-      }
-      if (indiceDesde > indiceHasta) {
-        return res.status(400).json({ error: 'El concepto inicial debe estar antes del concepto final' });
-      }
-      meses = meses.slice(indiceDesde, indiceHasta + 1);
+    const where = {
+      tbl_estado_pension: { id_alumno: Number(id_alumno), id_plantilla: plantilla.id },
+    };
+    if (fecha_desde || fecha_hasta) {
+      where.fecha_pago = {};
+      if (fecha_desde) where.fecha_pago.gte = new Date(`${fecha_desde}T00:00:00Z`);
+      if (fecha_hasta) where.fecha_pago.lte = new Date(`${fecha_hasta}T23:59:59.999Z`);
     }
 
-    const alumnos = await prisma.tbl_alumnos.findMany({
-      where: { estado: { in: ['ACTIVO', 'RETIRADO'] } },
+    const pagos = await prisma.tbl_pagos_pension.findMany({
+      where,
+      orderBy: [{ fecha_pago: 'asc' }, { id: 'asc' }],
       include: {
-        tbl_aulas: { include: { tbl_grados: { include: { tbl_niveles: { select: { nombre: true } } } } } },
-        tbl_padres_alumnos: { include: { tbl_padres: { select: { nombre_completo: true, dni: true, celular: true } } } },
-        tbl_estado_pension: { where: { id_plantilla: plantilla.id } },
+        tbl_estado_pension: {
+          include: {
+            tbl_alumnos: { include: { tbl_aulas: { include: { tbl_grados: true } } } },
+            tbl_plantilla_pension: true,
+          },
+        },
       },
-      orderBy: { codigo_alumno: 'asc' },
     });
+    const alumno = pagos[0]?.tbl_estado_pension?.tbl_alumnos
+      || await prisma.tbl_alumnos.findUnique({
+        where: { id: Number(id_alumno) },
+        include: { tbl_aulas: { include: { tbl_grados: true } } },
+      });
+    if (!alumno) return res.status(404).json({ error: 'Alumno no encontrado' });
 
-    const deudas = [];
-
-    for (const alumno of alumnos) {
-      const padre = alumno.tbl_padres_alumnos?.tbl_padres;
-      const estados = new Map((alumno.tbl_estado_pension || []).map(e => [e.clave_mes, e]));
-
-      for (const mes of meses) {
-        const estado = estados.get(mes.clave);
-        const estadoTexto = estado?.estado || 'PENDIENTE';
-        if (!['PENDIENTE', 'PAGO_PARCIAL'].includes(estadoTexto)) continue;
-
-        const total = montoTotalVigente(alumno, mes, estado);
-        const pagado = Number(estado?.monto_pagado || 0);
-        const saldo = Math.max(total - pagado, 0);
-        if (saldo <= 0) continue;
-
-        deudas.push({
-          'Código de alumno': alumno.codigo_alumno,
-          Alumno: alumno.nombre_completo,
-          Grado: `${alumno.tbl_aulas?.tbl_grados?.nombre || ''} ${alumno.tbl_aulas?.seccion || ''}`.trim(),
-          Celular: padre?.celular || '',
-          Concepto: mes.nombre,
-          Saldo: saldo,
-        });
-      }
-    }
-
-    const deudaTotal = deudas.reduce((sum, fila) => sum + Number(fila.Saldo || 0), 0);
-    const cantidadDeudas = deudas.length;
-    deudas.push({
-      Alumno: 'TOTAL',
-      Grado: '',
-      Celular: '',
-      Concepto: '',
-      Saldo: deudaTotal,
+    const filas = pagos.map((pago) => {
+      const estado = pago.tbl_estado_pension;
+      return {
+        Ticket: pago.codigo_ticket || '',
+        Fecha: formatFechaIso(pago.fecha_pago),
+        Concepto: nombreConcepto(estado.tbl_plantilla_pension, estado.clave_mes),
+        Monto: Number(pago.monto || 0),
+        Observación: pago.observacion || '',
+      };
     });
-
+    const totalPagado = filas.reduce((suma, fila) => suma + fila.Monto, 0);
+    const aula = alumno.tbl_aulas ? `${alumno.tbl_aulas.tbl_grados?.nombre || ''} ${alumno.tbl_aulas.seccion || ''}`.trim() : 'Sin aula';
+    const hoja = XLSX.utils.aoa_to_sheet([
+      ['COLEGIO HARVARD - REPORTE INDIVIDUAL DE PAGOS'],
+      ['Año escolar', anioActivo.anio],
+      ['Alumno', alumno.nombre_completo],
+      ['Código', alumno.codigo_alumno || ''],
+      ['Aula', aula],
+      [''],
+    ]);
+    XLSX.utils.sheet_add_json(hoja, filas, { origin: 'A7' });
+    XLSX.utils.sheet_add_aoa(hoja, [['', '', 'TOTAL PAGADO', totalPagado]], { origin: `A${8 + filas.length}` });
+    hoja['!cols'] = [{ wch: 14 }, { wch: 14 }, { wch: 25 }, { wch: 15 }, { wch: 36 }];
     const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(deudas), 'Deudas');
+    XLSX.utils.book_append_sheet(wb, hoja, 'Pagos del alumno');
     const buffer = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
 
     await registrarAuditoria({
       userId: req.user.id,
       accion: 'EXPORTAR_REPORTE_PAGOS_EXCEL',
-      tipoEntidad: 'tbl_estado_pension',
-      resumen: `Exportacion de reporte general de deudas (${cantidadDeudas} deudas)`,
+      tipoEntidad: 'tbl_pagos_pension',
+      entidadId: alumno.id,
+      resumen: `Exportacion de reporte individual de pagos: ${alumno.nombre_completo} (${filas.length} recibos)`,
       req,
       meta: {
         anio: anioActivo.anio,
-        deudas: cantidadDeudas,
-        saldo: deudaTotal,
-        concepto_desde: meses[0]?.clave || null,
-        concepto_hasta: meses[meses.length - 1]?.clave || null,
+        id_alumno: alumno.id,
+        recibos: filas.length,
+        total_pagado: totalPagado,
+        fecha_desde: fecha_desde || null,
+        fecha_hasta: fecha_hasta || null,
       },
     });
 
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-    res.setHeader('Content-Disposition', `attachment; filename=reporte-pagos-${anioActivo.anio}.xlsx`);
+    res.setHeader('Content-Disposition', `attachment; filename=reporte-pagos-${alumno.codigo_alumno || alumno.id}-${anioActivo.anio}.xlsx`);
     res.send(buffer);
   } catch (error) {
     console.error('Error al exportar reporte de pagos:', error);
