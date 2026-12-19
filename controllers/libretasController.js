@@ -580,4 +580,79 @@ const libreta = async (req, res) => {
   } catch(error){console.error(error);res.status(500).json({error:'No se pudo generar la libreta'});}
 };
 
-module.exports={bootstrap,crearArea,actualizarArea,eliminarArea,crearCurso,actualizarCurso,eliminarCurso,asignarCurso,cambiarPeriodo,buscarAlumnos,obtenerNotas,guardarNotas,guardarComentarioDocente,obtenerAcompanamiento,guardarAcompanamiento,guardarFraseInstitucional,guardarCatalogo,cambiarCatalogo,auditoriaNotas,merito,libreta};
+// Consulta de solo lectura para identificar cursos que requieren recuperación.
+// Se consideran únicamente promedios numéricos completos del año escolar activo;
+// una libreta con bimestres pendientes no se marca como recuperación por error.
+const recuperacionAcademica = async (req, res) => {
+  try {
+    const anio = await anioActivo();
+    if (!anio) return res.status(400).json({ error: 'No hay año escolar activo' });
+
+    const enteroOpcional = (valor) => {
+      const numero = Number(valor);
+      return Number.isInteger(numero) && numero > 0 ? numero : null;
+    };
+    const idNivel = enteroOpcional(req.query.id_nivel);
+    const idGrado = enteroOpcional(req.query.id_grado);
+    const idAula = enteroOpcional(req.query.id_aula);
+    const parametros = [anio.id];
+    const filtros = [];
+    if (idNivel) { parametros.push(idNivel); filtros.push(`nvl.id=$${parametros.length}`); }
+    if (idGrado) { parametros.push(idGrado); filtros.push(`g.id=$${parametros.length}`); }
+    if (idAula) { parametros.push(idAula); filtros.push(`a.id=$${parametros.length}`); }
+    const filtroAula = filtros.length ? `AND ${filtros.join(' AND ')}` : '';
+
+    const [periodos, opciones, registros] = await Promise.all([
+      prisma.$queryRawUnsafe(`SELECT id,numero,nombre,estado FROM "tbl_periodos_academicos" WHERE id_anio_escolar=$1 ORDER BY numero`, anio.id),
+      prisma.$queryRawUnsafe(`SELECT DISTINCT nvl.id,nvl.nombre FROM "tbl_aulas" a
+        JOIN "tbl_grados" g ON g.id=a.id_grado JOIN "tbl_niveles" nvl ON nvl.id=g.id_nivel
+        WHERE a.id_anio_escolar=$1 ORDER BY nvl.nombre`, anio.id),
+      prisma.$queryRawUnsafe(`
+        WITH notas_anuales AS (
+          SELECT n.id_alumno,n.id_asignacion,
+            ROUND(AVG(n.nota_numerica)::numeric,2) promedio_anual,
+            COUNT(DISTINCT n.id_periodo)::int periodos_registrados
+          FROM "tbl_notas_academicas" n
+          JOIN "tbl_asignaciones_academicas" aa ON aa.id=n.id_asignacion AND aa.id_anio_escolar=$1
+          JOIN "tbl_periodos_academicos" p ON p.id=n.id_periodo AND p.id_anio_escolar=aa.id_anio_escolar
+          WHERE n.nota_numerica IS NOT NULL
+          GROUP BY n.id_alumno,n.id_asignacion
+        )
+        SELECT al.id id_alumno,al.codigo_alumno,al.nombre_completo alumno,al.foto_url,
+          nvl.id id_nivel,nvl.nombre nivel,g.id id_grado,g.nombre grado,a.id id_aula,a.seccion,
+          COALESCE(dca.nombre_presentacion,c.nombre) curso,ar.nombre area,
+          na.promedio_anual,na.periodos_registrados
+        FROM notas_anuales na
+        JOIN "tbl_alumnos" al ON al.id=na.id_alumno AND al.estado='ACTIVO'
+        JOIN "tbl_asignaciones_academicas" aa ON aa.id=na.id_asignacion AND aa.activo=TRUE
+        JOIN "tbl_aulas" a ON a.id=al.id_aula AND a.id=aa.id_aula
+        JOIN "tbl_grados" g ON g.id=a.id_grado JOIN "tbl_niveles" nvl ON nvl.id=g.id_nivel
+        JOIN "tbl_cursos_academicos" c ON c.id=aa.id_curso
+        JOIN "tbl_areas_academicas" ar ON ar.id=c.id_area
+        LEFT JOIN "tbl_denominaciones_curso_anio" dca ON dca.id_anio_escolar=aa.id_anio_escolar AND dca.id_curso=c.id
+        WHERE na.promedio_anual <= 10
+          AND na.periodos_registrados=(SELECT COUNT(*) FROM "tbl_periodos_academicos" WHERE id_anio_escolar=$1)
+          ${filtroAula}
+        ORDER BY nvl.nombre,g.orden,a.seccion,al.nombre_completo,ar.orden,c.orden`, ...parametros),
+    ]);
+
+    const aulas = await prisma.$queryRawUnsafe(`SELECT a.id,a.id_grado,g.id_nivel,
+      CONCAT(g.nombre,' · ',a.seccion) nombre FROM "tbl_aulas" a
+      JOIN "tbl_grados" g ON g.id=a.id_grado WHERE a.id_anio_escolar=$1 ORDER BY g.orden,a.seccion`, anio.id);
+    const grados = await prisma.$queryRawUnsafe(`SELECT DISTINCT g.id,g.id_nivel,g.nombre,g.orden FROM "tbl_aulas" a
+      JOIN "tbl_grados" g ON g.id=a.id_grado WHERE a.id_anio_escolar=$1 ORDER BY g.orden`, anio.id);
+    const alumnos = new Set(registros.map((registro) => registro.id_alumno)).size;
+    res.json({ data: {
+      anio: { id: anio.id, anio: anio.anio },
+      periodos,
+      opciones: { niveles: opciones, grados, aulas },
+      resumen: { alumnos, cursos: registros.length },
+      registros,
+    } });
+  } catch (error) {
+    console.error('Error recuperación académica:', error);
+    res.status(500).json({ error: 'No se pudo cargar la recuperación académica' });
+  }
+};
+
+module.exports={bootstrap,crearArea,actualizarArea,eliminarArea,crearCurso,actualizarCurso,eliminarCurso,asignarCurso,cambiarPeriodo,buscarAlumnos,obtenerNotas,guardarNotas,guardarComentarioDocente,obtenerAcompanamiento,guardarAcompanamiento,guardarFraseInstitucional,guardarCatalogo,cambiarCatalogo,auditoriaNotas,merito,libreta,recuperacionAcademica};
