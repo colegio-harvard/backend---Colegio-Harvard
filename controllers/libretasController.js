@@ -630,7 +630,7 @@ const recuperacionAcademica = async (req, res) => {
         JOIN "tbl_cursos_academicos" c ON c.id=aa.id_curso
         JOIN "tbl_areas_academicas" ar ON ar.id=c.id_area
         LEFT JOIN "tbl_denominaciones_curso_anio" dca ON dca.id_anio_escolar=aa.id_anio_escolar AND dca.id_curso=c.id
-        WHERE na.promedio_anual <= 10
+        WHERE na.promedio_anual < 11
           AND na.periodos_registrados=(SELECT COUNT(*) FROM "tbl_periodos_academicos" WHERE id_anio_escolar=$1)
           ${filtroAula}
         ORDER BY nvl.nombre,g.orden,a.seccion,al.nombre_completo,ar.orden,c.orden`, ...parametros),
