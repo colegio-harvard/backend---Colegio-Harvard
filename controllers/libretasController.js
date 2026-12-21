@@ -329,7 +329,7 @@ const guardarNotas = async (req, res) => {
     if (!asignacion) return res.status(403).json({ error: 'No tiene acceso a esta asignación' });
     const periodo = (await prisma.$queryRawUnsafe('SELECT * FROM "tbl_periodos_academicos" WHERE id=$1', idPeriodo))[0];
     if (!periodo) return res.status(400).json({ error: 'Periodo inválido' });
-    if (!esSuper(req) && periodo.estado !== 'ABIERTO') return res.status(409).json({ error: 'El bimestre no está abierto' });
+    if (periodo.estado !== 'ABIERTO') return res.status(409).json({ error: 'El bimestre está cerrado y solo permite consulta' });
     const notas = Array.isArray(req.body.notas) ? req.body.notas : [];
     const comentarios = Array.isArray(req.body.comentarios) ? req.body.comentarios : [];
     const nivelAsignacion = String(asignacion.nivel || '').toUpperCase();
@@ -387,7 +387,7 @@ const guardarAcompanamiento = async (req, res) => {
       JOIN "tbl_asignaciones_tutor" t ON t.id_aula=al.id_aula WHERE al.id=$1 AND t.id_usuario_tutor=$2`, Number(id_alumno), req.user.id);
     if (!esSuper(req) && !aulaTutor[0]) return res.status(403).json({ error: 'Solo el tutor del aula puede registrar este apartado' });
     const periodo = (await prisma.$queryRawUnsafe('SELECT * FROM "tbl_periodos_academicos" WHERE id=$1', Number(id_periodo)))[0];
-    if (!periodo || (!esSuper(req) && periodo.estado !== 'ABIERTO')) return res.status(409).json({ error: 'El bimestre no está abierto' });
+    if (!periodo || periodo.estado !== 'ABIERTO') return res.status(409).json({ error: 'El bimestre está cerrado y solo permite consulta' });
     await prisma.$transaction(async tx => {
       for (const c of conducta) if (notaValida(c.calificacion)) await tx.$executeRawUnsafe(`INSERT INTO "tbl_notas_conducta"
         (id_alumno,id_periodo,id_criterio,calificacion,creado_por) VALUES ($1,$2,$3,$4,$5)
@@ -457,7 +457,7 @@ const guardarComentarioDocente = async (req, res) => {
     const asignacion = await obtenerAsignacion(idAsignacion, req);
     if (!asignacion) return res.status(403).json({ error: 'No tiene acceso a este curso' });
     const periodo = (await prisma.$queryRawUnsafe('SELECT * FROM "tbl_periodos_academicos" WHERE id=$1', idPeriodo))[0];
-    if (!periodo || (!esSuper(req) && periodo.estado !== 'ABIERTO')) return res.status(409).json({ error: 'El bimestre no estÃ¡ abierto' });
+    if (!periodo || periodo.estado !== 'ABIERTO') return res.status(409).json({ error: 'El bimestre está cerrado y solo permite consulta' });
     const alumno = await prisma.$queryRawUnsafe('SELECT id FROM "tbl_alumnos" WHERE id=$1 AND id_aula=$2', idAlumno, Number(asignacion.id_aula));
     const catalogo = await prisma.$queryRawUnsafe(`SELECT id FROM "tbl_catalogo_libreta" WHERE id=$1 AND tipo='COMENTARIO_DOCENTE' AND activo=TRUE`, idCatalogo);
     if (!alumno[0] || !catalogo[0]) return res.status(400).json({ error: 'Alumno o comentario invÃ¡lido' });
