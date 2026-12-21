@@ -19,5 +19,16 @@ function crearMensajeNivel(datos, nivel = 1) {
   if (nivel === 3) return `Estimado(a) padre, madre de familia o apoderado(a):\n\nReciba un cordial saludo. Nos comunicamos con usted debido a que, a la fecha, mantiene pagos pendientes con nuestra institución correspondientes a ${datos.alumno}.\n\n${deuda}\n\nPor tal motivo, le solicitamos acercarse de manera obligatoria al colegio el día de mañana, en el horario de ingreso, acompañado de su menor hijo(a), a fin de regularizar su situación de pagos y realizar las coordinaciones correspondientes.\n\nAgradecemos de antemano su puntual asistencia y comprensión.\n\nDirección – Colegio Harvard.`;
   return `Estimado(a) padre, madre de familia o apoderado(a):\n\nReciba un cordial saludo. Nos comunicamos con usted nuevamente debido a que, pese a los avisos y coordinaciones previas realizadas, a la fecha se mantienen pagos pendientes correspondientes a ${datos.alumno}.\n\n${deuda}\n\nPor tal motivo, le solicitamos regularizar esta situación de manera inmediata y acercarse personalmente a la institución para realizar las coordinaciones correspondientes.\n\nEste mensaje constituye un último aviso de regularización, por lo que agradeceremos atenderlo con carácter prioritario y comunicarse con la Dirección del colegio a la brevedad.\n\nSi ya realizó el pago, por favor envíenos su comprobante para actualizar nuestros registros.\n\nDirección – Colegio Harvard.`;
 }
-module.exports = { CANALES, ESTADOS_ENVIO, ESTADOS_COMPROMISO, alumnoActivo, normalizarTelefonoPeru, saldoPension, compromisoVigente, crearMensaje, crearMensajeNivel, crearEnlace };
+function crearMensajePersonalizado({ plantilla, alumno, apoderado, conceptos }) {
+  const detalle = (conceptos || []).map((x) => `${x.concepto || x.clave_mes}: S/${formatoMonto(x.saldo)}`).join('\n');
+  const total = (conceptos || []).reduce((s, x) => s + Number(x.saldo || 0), 0);
+  const reemplazos = {
+    '{APODERADO}': apoderado || 'padre, madre de familia o apoderado(a)',
+    '{ALUMNO}': alumno || 'el estudiante',
+    '{DETALLE_DEUDA}': detalle || 'No hay conceptos pendientes.',
+    '{TOTAL_PENDIENTE}': `S/${formatoMonto(total)}`,
+  };
+  return Object.entries(reemplazos).reduce((mensaje, [marcador, valor]) => mensaje.replaceAll(marcador, valor), String(plantilla || '').trim());
+}
+module.exports = { CANALES, ESTADOS_ENVIO, ESTADOS_COMPROMISO, alumnoActivo, normalizarTelefonoPeru, saldoPension, compromisoVigente, crearMensaje, crearMensajeNivel, crearMensajePersonalizado, crearEnlace };
 
