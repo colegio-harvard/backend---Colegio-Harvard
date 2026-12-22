@@ -581,8 +581,8 @@ const libreta = async (req, res) => {
 };
 
 // Consulta de solo lectura para identificar cursos que requieren recuperación.
-// Se consideran únicamente promedios numéricos completos del año escolar activo;
-// una libreta con bimestres pendientes no se marca como recuperación por error.
+// La regla institucional usa siempre cuatro bimestres: los que aún no tienen
+// calificación aportan cero al promedio y se informan para su regularización.
 const recuperacionAcademica = async (req, res) => {
   try {
     const anio = await anioActivo();
@@ -610,7 +610,7 @@ const recuperacionAcademica = async (req, res) => {
       prisma.$queryRawUnsafe(`
         WITH notas_anuales AS (
           SELECT n.id_alumno,n.id_asignacion,
-            ROUND(AVG(n.nota_numerica)::numeric,2) promedio_anual,
+            ROUND((SUM(n.nota_numerica)::numeric / 4),2) promedio_anual,
             COUNT(DISTINCT n.id_periodo)::int periodos_registrados
           FROM "tbl_notas_academicas" n
           JOIN "tbl_asignaciones_academicas" aa ON aa.id=n.id_asignacion AND aa.id_anio_escolar=$1
@@ -621,7 +621,20 @@ const recuperacionAcademica = async (req, res) => {
         SELECT al.id id_alumno,al.codigo_alumno,al.nombre_completo alumno,al.foto_url,
           nvl.id id_nivel,nvl.nombre nivel,g.id id_grado,g.nombre grado,a.id id_aula,a.seccion,
           COALESCE(dca.nombre_presentacion,c.nombre) curso,ar.nombre area,
-          na.promedio_anual,na.periodos_registrados
+          na.promedio_anual,na.periodos_registrados,
+          ARRAY(
+            SELECT p_faltante.nombre
+            FROM "tbl_periodos_academicos" p_faltante
+            WHERE p_faltante.id_anio_escolar=$1
+              AND NOT EXISTS (
+                SELECT 1 FROM "tbl_notas_academicas" n_faltante
+                WHERE n_faltante.id_alumno=na.id_alumno
+                  AND n_faltante.id_asignacion=na.id_asignacion
+                  AND n_faltante.id_periodo=p_faltante.id
+                  AND n_faltante.nota_numerica IS NOT NULL
+              )
+            ORDER BY p_faltante.numero
+          ) periodos_faltantes
         FROM notas_anuales na
         JOIN "tbl_alumnos" al ON al.id=na.id_alumno AND al.estado='ACTIVO'
         JOIN "tbl_asignaciones_academicas" aa ON aa.id=na.id_asignacion AND aa.activo=TRUE
@@ -631,7 +644,6 @@ const recuperacionAcademica = async (req, res) => {
         JOIN "tbl_areas_academicas" ar ON ar.id=c.id_area
         LEFT JOIN "tbl_denominaciones_curso_anio" dca ON dca.id_anio_escolar=aa.id_anio_escolar AND dca.id_curso=c.id
         WHERE na.promedio_anual < 11
-          AND na.periodos_registrados=(SELECT COUNT(*) FROM "tbl_periodos_academicos" WHERE id_anio_escolar=$1)
           ${filtroAula}
         ORDER BY nvl.nombre,g.orden,a.seccion,al.nombre_completo,ar.orden,c.orden`, ...parametros),
     ]);
